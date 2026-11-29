@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 
 # The npm launcher lives in a bin folder; keep it.
 !npm/blearn/bin/
+
+# Built Svelte UI (embedded into the binary at build time)
+src/BLearn.Web/ui/dist/

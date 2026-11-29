@@ -2,7 +2,7 @@
 
 ## Build and run from source
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Node.js](https://nodejs.org) 20.19 or newer (the build compiles the UI).
 
 ```sh
 git clone https://github.com/BlakeHastings/b-learn.git
@@ -12,7 +12,23 @@ dotnet run --project src/BLearn.Cli -- help    # the CLI
 dotnet test
 ```
 
-The UI is a single page, `src/BLearn.Web/wwwroot/index.html`, embedded in the binary, so changes to it need a rebuild and a restart of `blearn`.
+## The UI
+
+There are two UIs while the new one is built up. Both are embedded in the binary, which stays one self-contained file.
+
+- **Classic** at `/`: one page, `src/BLearn.Web/wwwroot/index.html`. Changes need a rebuild and a restart of `blearn`.
+- **New** at `/app/`: a Svelte 5 + TypeScript project in `src/BLearn.Web/ui`, built with Vite. Building `BLearn.Web` runs `npm ci` (first time) and `npm run build`, then embeds `ui/dist`. Pass `-p:SkipUiBuild=true` to embed an existing `dist` without running npm.
+
+To work on the new UI with hot reload, keep `blearn` running for the API and start Vite:
+
+```sh
+dotnet run --project src/BLearn.Cli -- serve --no-open   # API on http://localhost:5170
+cd src/BLearn.Web/ui
+npm run dev                                               # UI on http://localhost:5173/app/, /api forwarded to 5170
+npm run check                                             # type-check
+```
+
+Set `BLEARN_URL` to forward `/api` to another port. Views move from the classic page to `/app/` one at a time; when the new UI covers everything, it takes over `/`.
 
 A store opened by a newer build may be upgraded in place (the schema version is in `src/BLearn.Infrastructure.Sqlite/Schema.cs`); older builds then refuse it. Try changes on a copy of a store, not the one you learn from.
 
@@ -25,7 +41,7 @@ A store opened by a newer build may be upgraded in place (the schema version is 
 | `src/BLearn.Infrastructure.Sqlite` | Repositories, schema, event log, work queue |
 | `src/BLearn.Infrastructure.Markdown` | Legacy import and one-way markdown export |
 | `src/BLearn.Infrastructure.Fetching` | Fetching web pages and local files for evidence |
-| `src/BLearn.Web` | Local web UI (embedded page and HTTP API) |
+| `src/BLearn.Web` | Local web UI (embedded pages and HTTP API); `ui/` is the Svelte project |
 | `src/BLearn.Cli` | The `blearn` command, which also hosts the UI |
 | `tests/` | Domain tests (no database) and integration tests (real SQLite files) |
 

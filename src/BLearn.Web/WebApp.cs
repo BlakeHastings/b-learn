@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 
 namespace BLearn.Web;
@@ -52,6 +53,16 @@ public static class WebApp
         var markdown = new MarkdownPipelineBuilder().UsePipeTables().Build();
 
         app.MapGet("/", () => Results.Stream(Resource("BLearn.Web.index.html"), "text/html; charset=utf-8"));
+
+        // The new Svelte UI (built into ui/dist and embedded) under /app/, alongside the classic page until it reaches parity.
+        // Hashed assets are served as files; any other /app path gets index.html so client-side routes work.
+        var ui = new ManifestEmbeddedFileProvider(Assembly.GetExecutingAssembly(), "ui/dist");
+        // Static files must run before routing: the middleware skips any request that already matched an endpoint.
+        app.UseStaticFiles(new StaticFileOptions { FileProvider = ui, RequestPath = "/app" });
+        app.UseRouting();
+        app.MapGet("/app/{**path}", (string? path) => path?.StartsWith("assets/") == true
+            ? Results.NotFound()
+            : Results.Stream(ui.GetFileInfo("index.html").CreateReadStream(), "text/html; charset=utf-8"));
 
         // Routes mirror the CLI: resources with HTTP verbs. Commands answer 200 with their events, or 422 with the broken rule.
 
