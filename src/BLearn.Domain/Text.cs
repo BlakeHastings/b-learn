@@ -97,6 +97,56 @@ public static partial class Wikilinks
     }
 }
 
+/// <summary>
+/// The shape teaching must have so readers can navigate it: the page's own sections (Summary, Explanation, Facts)
+/// are fixed, so an explanation organizes itself with <c>###</c> sections and <c>####</c> subsections, which the
+/// UI's table of contents lists.
+/// </summary>
+public static partial class TeachingStructure
+{
+    /// <summary>An explanation longer than this many words needs section headings.</summary>
+    public const int SectionedAboveWords = 300;
+    public const int MinSections = 2;
+
+    [GeneratedRegex(@"^(#{1,6})\s")]
+    private static partial Regex Heading();
+
+    [GeneratedRegex(@"^\s*(\*\*|__)[^*_]+(\*\*|__)\s*[:.]?\s*$")]
+    private static partial Regex BoldLine();
+
+    [GeneratedRegex(@"[\p{L}\p{N}][\p{L}\p{N}'’-]*")]
+    private static partial Regex Word();
+
+    /// <summary>Throws when the teaching breaks a structure rule. Imported (legacy) text is held only to the heading levels.</summary>
+    public static void Check(string summary, string explanation, bool legacy)
+    {
+        if (Prose(summary).Any(l => Heading().IsMatch(l)))
+            throw new DomainViolation("teaching-format", "Summary must not contain headings; it is one or two short paragraphs.");
+
+        var sections = 0;
+        foreach (var line in Prose(explanation))
+        {
+            var m = Heading().Match(line);
+            if (m.Success)
+            {
+                var level = m.Groups[1].Length;
+                if (level < 3) throw new DomainViolation("teaching-format", "Explanation headings start at '### '; '#' and '##' are the page's fixed sections.");
+                if (level > 4) throw new DomainViolation("teaching-format", "Explanation headings go two levels deep: '### ' for sections, '#### ' for subsections.");
+                if (level == 3) sections++;
+            }
+            else if (!legacy && BoldLine().IsMatch(line))
+                throw new DomainViolation("teaching-structure", $"'{line.Trim()}' is a bold line used as a heading. Make it a '### ' heading so it appears in the table of contents.");
+        }
+
+        var words = Prose(explanation).Sum(l => Word().Matches(l).Count);
+        if (!legacy && words > SectionedAboveWords && sections < MinSections)
+            throw new DomainViolation("teaching-structure",
+                $"The explanation is {words} words with {sections} '### ' section{(sections == 1 ? "" : "s")}. Over {SectionedAboveWords} words, organize it into at least {MinSections} sections so readers can navigate it.");
+    }
+
+    private static IEnumerable<string> Prose(string markdown) => Wikilinks.Lines(markdown).Where(l => !l.InFence).Select(l => l.Line);
+}
+
 /// <summary>Checks that a quote appears verbatim in source text, ignoring case, spacing, and typographic variants.</summary>
 public static partial class QuoteMatcher
 {

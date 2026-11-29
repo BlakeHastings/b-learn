@@ -59,10 +59,12 @@ internal sealed class SqliteQueries(string path) : IQueries
         var recall = c.Query("SELECT ordinal, prompt, answer, facts FROM recall_questions WHERE concept_id = @id ORDER BY ordinal",
             r => new RecallQuestionView((int)r.GetInt64(0), r.GetString(1), r.GetString(2),
                 System.Text.Json.JsonSerializer.Deserialize<List<int>>(r.GetString(3))!), ("@id", id));
+        var visuals = c.Query("SELECT visual_id, title, anchor, kind, svg FROM concept_visuals WHERE concept_id = @id ORDER BY ordinal",
+            r => new VisualView(r.GetString(0), r.GetString(1), r.NullableString(2), r.GetString(3), r.GetString(4)), ("@id", id));
         var work = OpenWork(c, id);
         var status = StatusOf(facts.Count > 0, row.Summary is not null);
         return new ConceptDetail(row.Id, row.Title, row.Gloss, status, aliases, row.Summary, row.Explanation, row.Legacy, facts,
-            NeighborsOf(c, id), work, check, recall);
+            NeighborsOf(c, id), work, check, recall, visuals);
     });
 
     public IReadOnlyList<ConceptSummary> ListConcepts(string? status = null) =>

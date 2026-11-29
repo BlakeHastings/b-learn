@@ -168,7 +168,9 @@ internal sealed class ConceptRepository(SqliteUnitOfWork uow) : IConceptReposito
             check = new CheckRecord(verdicts, flags, checkRow[0].Session, checkRow[0].At);
         }
 
-        return Concept.Rehydrate(row.Id, row.Title, row.Gloss, aliases, facts, row.Summary, row.Explanation, row.Legacy, row.Version, recall, check);
+        var visuals = C.Query("SELECT visual_id, title, anchor, kind, svg FROM concept_visuals WHERE concept_id = @id ORDER BY ordinal",
+            r => new Visual(r.GetString(0), r.GetString(1), r.NullableString(2), r.GetString(3), r.GetString(4)), ("@id", id));
+        return Concept.Rehydrate(row.Id, row.Title, row.Gloss, aliases, facts, row.Summary, row.Explanation, row.Legacy, row.Version, recall, check, visuals);
     }
 
     public void Save(Concept concept)
@@ -219,6 +221,14 @@ internal sealed class ConceptRepository(SqliteUnitOfWork uow) : IConceptReposito
                 var q = concept.RecallQuestions[i];
                 C.Exec("INSERT INTO recall_questions(concept_id, ordinal, prompt, answer, facts) VALUES (@id, @o, @p, @a, @f)",
                     ("@id", concept.Id), ("@o", i), ("@p", q.Prompt), ("@a", q.Answer), ("@f", JsonSerializer.Serialize(q.FactIndexes)));
+            }
+
+            C.Exec("DELETE FROM concept_visuals WHERE concept_id = @id", ("@id", concept.Id));
+            for (var i = 0; i < concept.Visuals.Count; i++)
+            {
+                var v = concept.Visuals[i];
+                C.Exec("INSERT INTO concept_visuals(concept_id, visual_id, ordinal, title, anchor, kind, svg) VALUES (@id, @v, @o, @t, @a, @k, @s)",
+                    ("@id", concept.Id), ("@v", v.Id), ("@o", i), ("@t", v.Title), ("@a", v.Anchor), ("@k", v.Kind), ("@s", v.Svg));
             }
 
             // fact_checks rows went with the facts (ON DELETE CASCADE); concept_checks cascades to teaching_flags.

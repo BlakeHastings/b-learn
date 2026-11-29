@@ -111,6 +111,14 @@ internal sealed class SqliteWorkQueue(string path, IClock clock) : IWorkQueue
             """, ("@r", receipt), ("@e", error), ("@now", now), ("@backoff", (long)ReleaseBackoff.TotalMilliseconds)) == 1;
     }
 
+    public bool Cancel(long id)
+    {
+        using var c = Sql.Open(path);
+        // Cancelled work is finished work with a note saying why; the schema's states stay ready, leased, done and dead.
+        return c.Exec("UPDATE messages SET state = 'done', lease_until = NULL, receipt = NULL, last_error = 'Cancelled by the learner.' WHERE id = @id AND state IN ('ready', 'leased')",
+            ("@id", id)) == 1;
+    }
+
     public IReadOnlyList<QueueMessage> List(bool includeDone = false)
     {
         using var c = Sql.Open(path);

@@ -54,9 +54,12 @@ internal sealed class SqliteAgentPresence(string path, IClock clock) : IAgentPre
             """, r => (Session: r.GetString(0), Work: ToWork(r.GetInt64(1), r.GetString(2), r.GetString(3))), ("@now", nowMs))
             .GroupBy(x => x.Session).ToDictionary(g => g.Key, g => g.First().Work);
 
+        var completed = c.Query("SELECT received_by, count(*) FROM messages WHERE state = 'done' AND received_by IS NOT NULL GROUP BY received_by",
+            r => (Session: r.GetString(0), Count: (int)r.GetInt64(1))).ToDictionary(x => x.Session, x => x.Count);
+
         var since = nowMs - (long)TimeSpan.FromDays(1).TotalMilliseconds;
         var agents = c.Query("""
-            SELECT session, harness, managed, last_seen, listening_at, activity, left_at FROM agents
+            SELECT session, harness, managed, last_seen, listening_at, activity, left_at, queues FROM agents
             WHERE last_seen > @since ORDER BY last_seen DESC
             """, r =>
             {
@@ -70,7 +73,8 @@ internal sealed class SqliteAgentPresence(string path, IClock clock) : IAgentPre
                     : listeningAt is { } la && now - la < AgentStates.ListeningWindow ? AgentStates.Listening
                     : AgentStates.Offline;
                 return new AgentView(session, r.NullableString(1), r.GetInt64(2) != 0, state, lastSeen,
-                    state == AgentStates.Offline ? null : r.NullableString(5), state == AgentStates.Working ? w : null);
+                    state == AgentStates.Offline ? null : r.NullableString(5), state == AgentStates.Working ? w : null,
+                    r.NullableString(7) is { } q ? JsonSerializer.Deserialize<string[]>(q) ?? [] : [], completed.GetValueOrDefault(session));
             }, ("@since", since));
         return new AgentsStatus(agents.Any(a => a.State != AgentStates.Offline), agents);
     }

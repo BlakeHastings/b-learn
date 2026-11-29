@@ -48,6 +48,7 @@ public sealed class Concept : AggregateRoot
     private List<string> _aliases = [];
     private List<Fact> _facts = [];
     private List<RecallQuestion> _recall = [];
+    private List<Visual> _visuals = [];
 
     public string Id { get; private set; } = "";
     public string Title { get; private set; } = "";
@@ -61,6 +62,7 @@ public sealed class Concept : AggregateRoot
     public bool TeachingLegacy { get; private set; }
 
     public IReadOnlyList<RecallQuestion> RecallQuestions => _recall;
+    public IReadOnlyList<Visual> Visuals => _visuals;
 
     /// <summary>The latest checker review, or null. Cleared when the facts change.</summary>
     public CheckRecord? Check { get; private set; }
@@ -78,7 +80,7 @@ public sealed class Concept : AggregateRoot
     public static Concept Rehydrate(
         string id, string title, string gloss, IEnumerable<string> aliases, IEnumerable<Fact> facts,
         string? summary, string? explanation, bool teachingLegacy, long version,
-        IEnumerable<RecallQuestion>? recall = null, CheckRecord? check = null) =>
+        IEnumerable<RecallQuestion>? recall = null, CheckRecord? check = null, IEnumerable<Visual>? visuals = null) =>
         new()
         {
             Id = id,
@@ -91,6 +93,7 @@ public sealed class Concept : AggregateRoot
             TeachingLegacy = teachingLegacy,
             Version = version,
             _recall = recall?.ToList() ?? [],
+            _visuals = visuals?.ToList() ?? [],
             Check = check,
         };
 
@@ -185,12 +188,9 @@ public sealed class Concept : AggregateRoot
             throw new DomainViolation("teaching-before-facts", "Teaching is written from facts. Put evidence-backed facts first.");
         if (summary.Length == 0) throw new DomainViolation("teaching-format", "Summary is required.");
         if (explanation.Length == 0) throw new DomainViolation("teaching-format", "Explanation is required.");
+        TeachingStructure.Check(summary, explanation, legacy);
         foreach (var (name, text) in new[] { ("Summary", summary), ("Explanation", explanation) })
-        {
-            if (Wikilinks.Lines(text).Any(l => !l.InFence && l.Line.StartsWith("## ")))
-                throw new DomainViolation("teaching-format", $"{name} must not contain '## ' headings; sections are fixed.");
             CheckLinks(text, graph, name);
-        }
         Summary = summary;
         Explanation = explanation;
         TeachingLegacy = legacy;
@@ -203,6 +203,16 @@ public sealed class Concept : AggregateRoot
         if (Status is not (ConceptStatus.Stub or ConceptStatus.Unverified))
             throw new DomainViolation("already-researched", $"'{Id}' already has evidence-backed facts.");
         Raise(new ExpansionRequested(Id));
+    }
+
+    /// <summary>Asks for more research on a concept that already has some, optionally in one direction (down, lateral, up).</summary>
+    public void RequestDeepening(string? direction = null)
+    {
+        if (Status == ConceptStatus.Stub)
+            throw new DomainViolation("not-researched", $"'{Id}' has not been researched yet. Request expand first.");
+        if (direction is not (null or "down" or "lateral" or "up"))
+            throw new DomainViolation("direction-invalid", "Direction must be down, lateral or up.");
+        Raise(new DeepeningRequested(Id, direction));
     }
 
     public void RequestTeaching(int? factIndex)
@@ -292,6 +302,47 @@ public sealed class Concept : AggregateRoot
     }
 
     /// <summary>Teaching flags quote the old text, so they lapse when that text changes.</summary>
+    /// <summary>Asks for a visual explanation of a passage the learner highlighted.</summary>
+    public void RequestVisual(string? text)
+    {
+        if (Status == ConceptStatus.Stub) throw new DomainViolation("not-researched", $"'{Id}' has not been researched yet.");
+        text = text?.Trim();
+        if (string.IsNullOrEmpty(text)) throw new DomainViolation("text-required", "Say what to visualize: the highlighted passage.");
+        Raise(new VisualRequested(Id, text));
+    }
+
+    /// <summary>
+    /// Adds or replaces a visual. The SVG must meet <see cref="VisualFormat"/>; an anchor must quote the concept's
+    /// gloss or teaching, so the visual can sit next to the passage it explains.
+    /// </summary>
+    public void PutVisual(string visualId, string title, string? anchor, string svg)
+    {
+        Ids.Require(visualId, "Visual id");
+        title = title.Trim();
+        if (title.Length == 0) throw new DomainViolation("visual-format", "A visual needs a title.");
+        anchor = string.IsNullOrWhiteSpace(anchor) ? null : anchor.Trim();
+        if (anchor is not null && !QuoteMatcher.Contains(string.Join("\n", Gloss, Summary ?? "", Explanation ?? ""), PlainMarkdown(anchor))
+            && !QuoteMatcher.Contains(PlainMarkdown(string.Join("\n", Gloss, Summary ?? "", Explanation ?? "")), PlainMarkdown(anchor)))
+            throw new DomainViolation("anchor-not-found", $"The anchor '{anchor}' does not appear in the gloss, summary or explanation. Quote the passage the visual explains, verbatim.");
+        var kind = VisualFormat.Check(svg);
+        var visual = new Visual(visualId, title, anchor, kind, svg.Trim());
+        var i = _visuals.FindIndex(v => v.Id == visualId);
+        if (i >= 0) _visuals[i] = visual; else _visuals.Add(visual);
+        Raise(new VisualPut(Id, visualId, title, anchor, kind));
+    }
+
+    public void DeleteVisual(string visualId)
+    {
+        if (_visuals.RemoveAll(v => v.Id == visualId) == 0) throw new DomainViolation("visual-not-found", $"'{Id}' has no visual '{visualId}'.");
+        Raise(new VisualDeleted(Id, visualId));
+    }
+
+    /// <summary>Markdown reduced to its words: link labels kept, emphasis and code marks dropped.</summary>
+    private static string PlainMarkdown(string md) =>
+        System.Text.RegularExpressions.Regex.Replace(
+            System.Text.RegularExpressions.Regex.Replace(md, @"\[\[([^\]|]+)\|([^\]]+)\]\]", "$2"),
+            @"\[\[([^\]]+)\]\]|[*_`]", m => m.Groups[1].Success ? m.Groups[1].Value : "");
+
     private void DropTeachingFlags()
     {
         if (Check is { Flags.Count: > 0 }) Check = Check with { Flags = [] };

@@ -156,6 +156,28 @@ public sealed class ConceptTests
         var c = Concept.CreateStub("x", "X", "G.", [], g);
         c.ReplaceFacts([new Fact("A claim.", ["ev-1"])], g);
         Assert.Equal("teaching-format", Violation(() => c.ReplaceTeaching("S.", "## Facts\nsneaky", g)));
+        Assert.Equal("teaching-format", Violation(() => c.ReplaceTeaching("S.", "# Title\nsneaky", g)));
+        Assert.Equal("teaching-format", Violation(() => c.ReplaceTeaching("S.", "##### Too deep\ntext", g)));
+        Assert.Equal("teaching-format", Violation(() => c.ReplaceTeaching("### Not here\nS.", "E.", g)));
+    }
+
+    [Fact]
+    public void ExplanationsAreOrganizedIntoSections()
+    {
+        var g = new FakeGraph().WithEvidence("ev-1");
+        var c = Concept.CreateStub("x", "X", "G.", [], g);
+        c.ReplaceFacts([new Fact("A claim.", ["ev-1"])], g);
+        var para = string.Join(' ', Enumerable.Repeat("word", 200));
+
+        Assert.Equal("teaching-structure", Violation(() => c.ReplaceTeaching("S.", "**How it works**\n\nText.", g)));
+        Assert.Equal("teaching-structure", Violation(() => c.ReplaceTeaching("S.", $"{para}\n\n### Only one\n\n{para}", g)));
+
+        c.ReplaceTeaching("S.", "**Lead-in.** A bold run-in sentence is fine.\n\n```\n**not a heading in code**\n```", g);
+        c.ReplaceTeaching("S.", $"### First\n\n{para}\n\n#### Detail\n\nMore.\n\n### Second\n\n{para}", g);
+        Assert.StartsWith("### First", c.Explanation);
+
+        // Imported text is a lead, held only to heading levels.
+        c.ReplaceTeaching("S.", $"**Old heading**\n\n{para} {para}", g, legacy: true);
     }
 
     [Fact]
@@ -165,6 +187,77 @@ public sealed class ConceptTests
         var c = Concept.CreateStub("x", "X", "G.", [], g);
         c.ReplaceFacts([new Fact("A claim.", ["ev-1"])], g);
         Assert.Equal("already-researched", Violation(c.RequestExpansion));
+    }
+
+    private const string GoodSvg = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
+          <title>Pairing</title><desc>A bell and food appear together, then the bell alone brings salivation.</desc>
+          <style>.a { fill: var(--bl-accent); } .bl-now { stroke: var(--bl-c1); }</style>
+          <circle class="a" cx="60" cy="100" r="20" data-step="1"/>
+          <text x="10" y="190" data-caption="1">The bell sounds on its own.</text>
+          <rect x="200" y="80" width="40" height="40" fill="var(--bl-c2)" data-step="2"/>
+          <text x="10" y="190" data-caption="2">Food follows the bell.</text>
+        </svg>
+        """;
+
+    [Fact]
+    public void VisualFormatAcceptsAThemedSteppedSvgAndNamesItsKind()
+    {
+        Assert.Equal("stepped", VisualFormat.Check(GoodSvg));
+        Assert.Equal("interactive", VisualFormat.Check(GoodSvg.Replace("</svg>", "<script>let x = 1;</script></svg>")));
+        var noSteps = """<svg viewBox="0 0 10 10"><title>T</title><desc>D</desc><rect width="5" height="5" fill="currentColor"/></svg>""";
+        Assert.Equal("static", VisualFormat.Check(noSteps));
+    }
+
+    [Theory]
+    [InlineData("<svg viewBox=\"0 0 1 1\"><title>T</title><desc>D</desc>", "not well-formed")]
+    [InlineData("<svg><title>T</title><desc>D</desc></svg>", "viewBox")]
+    [InlineData("<svg viewBox=\"0 0 1 1\"><desc>D</desc></svg>", "<title>")]
+    [InlineData("<svg viewBox=\"0 0 1 1\"><title>T</title><desc>D</desc><rect fill=\"#ff0000\"/></svg>", "literal colour")]
+    [InlineData("<svg viewBox=\"0 0 1 1\"><title>T</title><desc>D</desc><style>.a{fill:rgb(1,2,3)}</style></svg>", "theme colours")]
+    [InlineData("<svg viewBox=\"0 0 1 1\"><title>T</title><desc>D</desc><foreignObject/></svg>", "<foreignObject>")]
+    [InlineData("<svg viewBox=\"0 0 1 1\"><title>T</title><desc>D</desc><image href=\"https://x.test/a.png\"/></svg>", "points outside")]
+    [InlineData("<svg viewBox=\"0 0 1 1\"><title>T</title><desc>D</desc><script>fetch('/api/store')</script></svg>", "fetch")]
+    [InlineData("<svg viewBox=\"0 0 1 1\"><title>T</title><desc>D</desc><rect onclick=\"x()\"/></svg>", "onclick")]
+    [InlineData("<svg viewBox=\"0 0 1 1\"><title>T</title><desc>D</desc><g data-step=\"1\"/><g data-step=\"3\"/><text data-caption=\"1\">a</text><text data-caption=\"3\">b</text></svg>", "without gaps")]
+    [InlineData("<svg viewBox=\"0 0 1 1\"><title>T</title><desc>D</desc><g data-step=\"1\"/></svg>", "needs a caption")]
+    public void VisualFormatRejectsWithAFixableMessage(string svg, string expected)
+    {
+        var ex = Assert.Throws<DomainViolation>(() => VisualFormat.Check(svg));
+        Assert.Equal("visual-format", ex.Code);
+        Assert.Contains(expected, ex.Message);
+    }
+
+    [Fact]
+    public void VisualsAnchorToTheTeachingAndCanBeReplacedOrDeleted()
+    {
+        var g = new FakeGraph().WithEvidence("ev-1");
+        var c = Concept.CreateStub("x", "X", "G.", [], g);
+        Assert.Equal("not-researched", Violation(() => c.RequestVisual("anything")));
+        c.ReplaceFacts([new Fact("A claim.", ["ev-1"])], g);
+        c.ReplaceTeaching("S.", "The **bell** comes to predict the food.", g);
+        c.RequestVisual("The bell comes to predict the food.");
+
+        Assert.Equal("anchor-not-found", Violation(() => c.PutVisual("pairing", "Pairing", "Something never written", GoodSvg)));
+        c.PutVisual("pairing", "Pairing", "The bell comes to predict the food.", GoodSvg);
+        c.PutVisual("pairing", "Pairing, revised", null, GoodSvg);
+        Assert.Equal(("Pairing, revised", null, "stepped"), (c.Visuals.Single().Title, c.Visuals.Single().Anchor, c.Visuals.Single().Kind));
+        c.DeleteVisual("pairing");
+        Assert.Empty(c.Visuals);
+        Assert.Equal("visual-not-found", Violation(() => c.DeleteVisual("pairing")));
+    }
+
+    [Fact]
+    public void DeepeningNeedsResearchAndAValidDirection()
+    {
+        var g = new FakeGraph().WithEvidence("ev-1");
+        var c = Concept.CreateStub("x", "X", "G.", [], g);
+        Assert.Equal("not-researched", Violation(() => c.RequestDeepening()));
+        c.ReplaceFacts([new Fact("A claim.", ["ev-1"])], g);
+        Assert.Equal("direction-invalid", Violation(() => c.RequestDeepening("sideways")));
+        c.RequestDeepening("lateral");
+        c.RequestDeepening();
+        Assert.Equal(["lateral", null], c.PendingEvents.OfType<DeepeningRequested>().Select(e => e.Direction));
     }
 
     [Fact]

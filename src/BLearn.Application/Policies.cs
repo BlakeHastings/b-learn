@@ -12,11 +12,13 @@ public static class Policies
     public static class Queues
     {
         public const string Expand = "expand";
+        public const string Deepen = "deepen";
+        public const string Visualize = "visualize";
         public const string Teach = "teach";
         public const string Ask = "ask";
         public const string Recall = "recall";
         public const string Check = "check";
-        public static readonly string[] All = [Expand, Teach, Ask, Recall, Check];
+        public static readonly string[] All = [Expand, Deepen, Visualize, Teach, Ask, Recall, Check];
     }
 
     public static void React(IReadOnlyList<DomainEvent> events, IUnitOfWork uow)
@@ -27,6 +29,13 @@ public static class Policies
             {
                 case ExpansionRequested r:
                     uow.Enqueue(Work(Queues.Expand, $"expand:{r.ConceptId}", new { kind = "expand", conceptId = r.ConceptId }));
+                    break;
+                case VisualRequested r:
+                    uow.Enqueue(Work(Queues.Visualize, $"visualize:{r.ConceptId}:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(r.Text)))[..16]}",
+                        new { kind = "visualize", conceptId = r.ConceptId, text = r.Text }));
+                    break;
+                case DeepeningRequested r:
+                    uow.Enqueue(Work(Queues.Deepen, $"deepen:{r.ConceptId}:{r.Direction ?? "all"}", new { kind = "deepen", conceptId = r.ConceptId, direction = r.Direction }));
                     break;
                 case TeachingRequested r:
                     uow.Enqueue(Work(Queues.Teach, $"teach:{r.ConceptId}:{r.FactIndex?.ToString() ?? "all"}",
