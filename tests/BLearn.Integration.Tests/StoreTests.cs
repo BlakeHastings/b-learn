@@ -257,6 +257,62 @@ public sealed class QueueTests : StoreFixture
     }
 
     [Fact]
+    public void AVisualRequestIsDoneOnceAVisualForThePassageIsStored()
+    {
+        Ok(Commands.PostConcept(new ConceptInput("x", "X", "G.", [])));
+        Evidence("ev-1");
+        Ok(Commands.PutFacts("x", [new FactInput("The quoted claim.", ["ev-1"])]));
+        Ok(Commands.PutTeaching("x", "A summary.", "The bell comes to predict the food."));
+        Ok(Commands.PostRequest("x", new RequestInput("visualize", Text: "The bell comes to predict the food.")));
+        var m = Store.Queue.TryReceive(["visualize"], TimeSpan.FromMinutes(5), "agent")!;
+        Rejected("outcome-missing", WorkOutcomes.Complete(Store, m.Receipt!, null));
+
+        const string svg = """<svg viewBox="0 0 10 10"><title>Pairing</title><desc>Bell then food.</desc><circle r="3" fill="var(--bl-accent)"/></svg>""";
+        Rejected("visual-format", Commands.PutVisual("x", "pairing", new VisualInput("Pairing", "The bell comes to predict the food.", "<svg>")));
+        Ok(Commands.PutVisual("x", "pairing", new VisualInput("Pairing", "The bell comes to predict the food.", svg)));
+        Ok(WorkOutcomes.Complete(Store, m.Receipt!, null));
+
+        var v = Assert.Single(Store.Queries.GetConcept("x")!.Visuals);
+        Assert.Equal(("pairing", "static", svg), (v.Id, v.Kind, v.Svg));
+        Ok(Commands.DeleteVisual("x", "pairing"));
+        Assert.Empty(Store.Queries.GetConcept("x")!.Visuals);
+    }
+
+    [Fact]
+    public void DeepeningQueuesWorkPerDirection()
+    {
+        Ok(Commands.PostConcept(new ConceptInput("x", "X", "G.", [])));
+        Rejected("not-researched", Commands.PostRequest("x", new RequestInput("deepen")));
+        Evidence("ev-1");
+        Ok(Commands.PutFacts("x", [new FactInput("The quoted claim.", ["ev-1"])]));
+        Ok(Commands.PostRequest("x", new RequestInput("deepen", Direction: "down")));
+        Ok(Commands.PostRequest("x", new RequestInput("deepen", Direction: "down")));   // duplicate
+        Ok(Commands.PostRequest("x", new RequestInput("deepen")));
+        var deepen = Store.Queue.List().Where(m => m.Queue == "deepen").ToList();
+        Assert.Equal(2, deepen.Count);
+        Assert.Contains(deepen, m => m.PayloadJson.Contains("\"direction\":\"down\""));
+    }
+
+    [Fact]
+    public void CancelledMessageIsWithdrawnAndItsLeaseIsLost()
+    {
+        Request("a");
+        Request("b");
+        var leased = Store.Queue.TryReceive([], TimeSpan.FromMinutes(30), "w1")!;
+        var waiting = Assert.Single(Store.Queue.List(), m => m.Id != leased.Id);
+
+        Assert.True(Store.Queue.Cancel(waiting.Id));
+        Assert.True(Store.Queue.Cancel(leased.Id));
+        Assert.Empty(Store.Queue.List());
+        Assert.False(Store.Queue.Ack(leased.Receipt!));
+        Assert.False(Store.Queue.Cancel(leased.Id));
+        Assert.Null(Store.Queue.TryReceive([], TimeSpan.FromMinutes(30), "w2"));
+        Assert.All(Store.Queue.List(includeDone: true), m => Assert.Equal("Cancelled by the learner.", m.LastError));
+        Ok(Commands.PostRequest("a", new RequestInput("expand")));   // the same work can be asked for again
+        Assert.Single(Store.Queue.List());
+    }
+
+    [Fact]
     public void ReceiveFiltersByQueue()
     {
         Request("a");
@@ -577,6 +633,20 @@ public sealed class PresenceTests : StoreFixture
         Clock.Now = Clock.Now.AddMinutes(1);
         Assert.Equal("offline", Store.Agents.Status().Agents.Single().State);
         Assert.False(Store.Agents.Status().Connected);
+    }
+
+    [Fact]
+    public void AgentDetailsIncludeHarnessQueuesAndCompletedWork()
+    {
+        Ok(Commands.PostQuestion(new QuestionInput("root", "What is this?")));
+        Store.Agents.Heartbeat("agent-a", harness: "claude-code 2.1.331 (cli)");
+        var m = Store.Queue.TryReceive(["ask"], TimeSpan.FromMinutes(30), "agent-a")!;
+        Assert.True(Store.Queue.Ack(m.Receipt!));
+        Store.Agents.Heartbeat("agent-a");                       // a later heartbeat without a harness keeps it
+
+        var a = Store.Agents.Status().Agents.Single();
+        Assert.Equal(("claude-code 2.1.331 (cli)", 1), (a.Harness, a.Completed));
+        Assert.Equal(["ask"], a.Queues);
     }
 
     [Fact]

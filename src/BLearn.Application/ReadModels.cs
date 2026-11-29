@@ -36,7 +36,10 @@ public sealed record ConceptDetail(
     string Id, string Title, string Gloss, string Status, IReadOnlyList<string> Aliases,
     string? Summary, string? Explanation, bool TeachingLegacy, IReadOnlyList<FactView> Facts,
     IReadOnlyList<NeighborView> Neighbors, IReadOnlyList<QueueMessage> OpenWork,
-    CheckView? Check, IReadOnlyList<RecallQuestionView> RecallQuestions);
+    CheckView? Check, IReadOnlyList<RecallQuestionView> RecallQuestions, IReadOnlyList<VisualView> Visuals);
+
+/// <summary>A visual explanation; <see cref="Anchor"/> quotes the passage it explains, or is null for the whole concept.</summary>
+public sealed record VisualView(string Id, string Title, string? Anchor, string Kind, string Svg);
 
 public sealed record MessageView(int Ordinal, string Role, string Text, string? Session, DateTimeOffset At);
 

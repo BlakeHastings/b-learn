@@ -112,6 +112,9 @@ public interface IWorkQueue
     /// <summary>Returns a leased message to the queue, or dead-letters it after too many attempts.</summary>
     bool Nack(string receipt, string? error);
 
+    /// <summary>Withdraws a waiting or leased message; an agent still holding it loses the lease. False when it is already finished or unknown.</summary>
+    bool Cancel(long id);
+
     IReadOnlyList<QueueMessage> List(bool includeDone = false);
     IReadOnlyList<QueueMessage> DeadLetters();
 }

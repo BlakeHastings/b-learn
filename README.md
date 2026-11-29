@@ -4,13 +4,18 @@ Learn any topic as a graph of atomic concepts you can dive into and climb back o
 
 The design is in [docs/architecture.md](docs/architecture.md).
 
+## What you need
+
+- **An AI coding agent** you already use: Claude Code, Codex, Cursor, Gemini CLI, or any agent that can run shell commands. b-learn does the bookkeeping; your agent does the research, teaching and quizzes.
+- **Node.js 18 or later** for the `npx` route below, or nothing at all with the standalone installers. b-learn itself is one self-contained binary; no .NET install is needed.
+
 ## Quick start
 
 ```sh
 npx blearn
 ```
 
-That opens b-learn in your browser on a store picker. Nothing else is needed: npm installs one self-contained binary for your platform. Prefer a standalone install?
+That opens b-learn in your browser on a store picker. Prefer a standalone install?
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BlakeHastings/b-learn/main/install/install.sh | sh     # macOS, Linux
@@ -19,34 +24,23 @@ curl -fsSL https://raw.githubusercontent.com/BlakeHastings/b-learn/main/install/
 irm https://raw.githubusercontent.com/BlakeHastings/b-learn/main/install/install.ps1 | iex          # Windows
 ```
 
-Then run `blearn`. Pick what you want to learn, and attach your agent (below). Builds of the latest `main` are on the edge channel: `npx blearn@edge`. See [docs/releasing.md](docs/releasing.md).
+Then run `blearn`.
 
-From source (needs the .NET 10 SDK): `dotnet run --project src/BLearn.Cli`.
+1. **Create a store.** Name what you want to learn. A store is one file (by default in `Documents/b-learn`), so work and personal topics never mix.
+2. **Attach your agent.** The page shows a line to paste into your agent (also in the Agents panel). It reads `blearn brief get`, works on your requests in parallel, and the header shows it while it listens.
+3. **Explore.** Open concepts, ask about any passage, highlight one and choose "Visualize this", and go deeper, sideways or up.
 
-## Working with an agent
+Running `blearn` again opens the copy that is already running. If port 5170 is taken by something else, b-learn picks the next free port.
 
-Attach the agent you already use (Claude Code, Codex, Cursor, Gemini CLI, or any agent that can run shell commands): copy the line the UI offers (in the Agents panel, or wherever it says no agent is connected) and paste it into your agent. It reads `blearn brief get`, coordinates subagents to work on several requests at once, and the UI shows it as connected while it listens.
+Builds of the latest `main` are on the edge channel: `npx blearn@edge`. See [docs/releasing.md](docs/releasing.md).
 
 ## CLI
 
 Commands are `blearn <resource> <verb>` with the HTTP verbs `get`, `list`, `post`, `put`, `patch` and `delete`, and the web UI serves the same resources under `/api`. For example `blearn concept patch pointer --gloss "..."` is `PATCH /api/concepts/pointer`. `blearn help` lists every command. All commands print JSON. Exit codes: 0 ok, 1 rejected by a rule (the output names the rule), 2 usage, 3 wait timed out, 4 not found.
 
-## Layout
+## Contributing
 
-| Project | Role |
-|---|---|
-| `src/BLearn.Domain` | Aggregates, value objects, domain events, invariants |
-| `src/BLearn.Application` | Command handlers, policies, read models, ports |
-| `src/BLearn.Infrastructure.Sqlite` | Repositories, schema, event log, work queue |
-| `src/BLearn.Infrastructure.Markdown` | Legacy import and one-way markdown export |
-| `src/BLearn.Infrastructure.Fetching` | Fetching web pages and local files for evidence |
-| `src/BLearn.Web` | Local web UI (embedded page and HTTP API) |
-| `src/BLearn.Cli` | The `blearn` command, which also hosts the UI |
-| `tests/` | Domain tests (no database) and integration tests (real SQLite files) |
-
-```sh
-dotnet test
-```
+Building from source, running the tests, and improving the UI with an agent are in [docs/contributing.md](docs/contributing.md).
 
 ## License
 

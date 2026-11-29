@@ -9,7 +9,7 @@ namespace BLearn.Infrastructure.Sqlite;
 /// </summary>
 internal static class Schema
 {
-    public const int Version = 4;
+    public const int Version = 5;
 
     private static string EdgeTypeList => string.Join(", ", EdgeTypes.List.Select(t => $"'{t.Name}'"));
 
@@ -154,6 +154,21 @@ internal static class Schema
         );
         {V3Tables}
         {V4Tables}
+        {V5Tables}
+        """;
+
+    /// <summary>Version 5: visual explanations owned by a concept. Safe to run again.</summary>
+    private const string V5Tables = """
+        CREATE TABLE IF NOT EXISTS concept_visuals (
+            concept_id  TEXT NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
+            visual_id   TEXT NOT NULL CHECK (length(visual_id) > 0),
+            ordinal     INTEGER NOT NULL,
+            title       TEXT NOT NULL CHECK (length(title) > 0),
+            anchor      TEXT,
+            kind        TEXT NOT NULL CHECK (kind IN ('static', 'stepped', 'interactive')),
+            svg         TEXT NOT NULL CHECK (length(svg) > 0),
+            PRIMARY KEY (concept_id, visual_id)
+        );
         """;
 
     /// <summary>Version 4: agent presence (operational state, not domain history). Safe to run again.</summary>
@@ -246,6 +261,7 @@ internal static class Schema
         if (v is "1") { Upgrade1To2(c); v = "2"; }
         if (v is "2") { Upgrade2To3(c); v = "3"; }
         if (v is "3") { Upgrade3To4(c); v = "4"; }
+        if (v is "4") { Upgrade4To5(c); v = "5"; }
         if (v is not string s || s != Version.ToString())
             throw new InvalidDataException($"Unsupported store schema version '{v}'. Expected {Version}.");
     }
@@ -265,6 +281,13 @@ internal static class Schema
     {
         using var tx = c.BeginTransaction();
         Exec(c, V4Tables + "UPDATE meta SET value = '4' WHERE key = 'schema_version';", tx);
+        tx.Commit();
+    }
+
+    private static void Upgrade4To5(SqliteConnection c)
+    {
+        using var tx = c.BeginTransaction();
+        Exec(c, V5Tables + "UPDATE meta SET value = '5' WHERE key = 'schema_version';", tx);
         tx.Commit();
     }
 

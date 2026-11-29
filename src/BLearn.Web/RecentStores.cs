@@ -2,7 +2,8 @@ using System.Text.Json;
 
 namespace BLearn.Web;
 
-public sealed record RecentStore(string Path, string Name, DateTimeOffset OpenedAt, bool Exists);
+/// <param name="Archived">Hidden from the store picker and dropdown, but kept on disk; opening it again unarchives it.</param>
+public sealed record RecentStore(string Path, string Name, DateTimeOffset OpenedAt, bool Exists, bool Archived = false);
 
 /// <summary>Recently opened stores, kept in the user profile (never in a repo or a store).</summary>
 public static class RecentStores
@@ -25,15 +26,41 @@ public static class RecentStores
         }
     }
 
+    /// <summary>Records that a store was opened; it moves to the top and is no longer archived.</summary>
     public static void Touch(string path, string name)
+    {
+        path = System.IO.Path.GetFullPath(path);
+        var list = Load().Where(r => !Same(r.Path, path)).ToList();
+        list.Insert(0, new RecentStore(path, name, DateTimeOffset.Now, true));
+        Save(list.Take(Max));
+    }
+
+    /// <summary>False when the store is not in the list.</summary>
+    public static bool SetArchived(string path, bool archived)
+    {
+        path = System.IO.Path.GetFullPath(path);
+        var list = Load().ToList();
+        var i = list.FindIndex(r => Same(r.Path, path));
+        if (i < 0) return false;
+        list[i] = list[i] with { Archived = archived };
+        Save(list);
+        return true;
+    }
+
+    public static void Remove(string path)
+    {
+        path = System.IO.Path.GetFullPath(path);
+        Save(Load().Where(r => !Same(r.Path, path)));
+    }
+
+    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private static void Save(IEnumerable<RecentStore> list)
     {
         try
         {
-            path = System.IO.Path.GetFullPath(path);
-            var list = Load().Where(r => !string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)).ToList();
-            list.Insert(0, new RecentStore(path, name, DateTimeOffset.Now, true));
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(list.Take(Max)));
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(list));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

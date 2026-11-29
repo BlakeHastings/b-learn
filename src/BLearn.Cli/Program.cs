@@ -107,8 +107,8 @@ namespace BLearn.Cli
             }
 
             using var store = OpenStore(a);
-            if ((a.Opt("session") ?? Environment.GetEnvironmentVariable("BLEARN_SESSION")) is { Length: > 0 } alive && !(resource == "lease" && verb == "post"))
-                store.Agents.Heartbeat(alive);
+            if ((a.Opt("session") ?? Environment.GetEnvironmentVariable("BLEARN_SESSION")) is { Length: > 0 } alive)
+                store.Agents.Heartbeat(alive, AgentHarness.Detect());
             var cmd = new BLearnCommands(store, Clock, new SourceFetcher(SourceFetcher.CreateClient()));
             var q = store.Queries;
 
@@ -188,9 +188,24 @@ namespace BLearn.Cli
                     a.EnsureAllUsed();
                     return Result(cmd.PutTeaching(id, summary, explanation));
                 }
+                case ("visual", "put"):
+                {
+                    var id = a.At(0, "concept id");
+                    var visualId = a.At(1, "visual id");
+                    var svg = a.Text("svg") ?? throw new UsageException("Missing --svg-file (the visual as one SVG document).");
+                    var r = cmd.PutVisual(id, visualId, new VisualInput(a.Opt("title"), a.Opt("anchor"), svg));
+                    a.EnsureAllUsed();
+                    return Result(r);
+                }
+                case ("visual", "delete"):
+                {
+                    var r = cmd.DeleteVisual(a.At(0, "concept id"), a.At(1, "visual id"));
+                    a.EnsureAllUsed();
+                    return Result(r);
+                }
                 case ("request", "post"):
                 {
-                    var r = cmd.PostRequest(a.At(0, "concept id"), new RequestInput(a.Req("kind"), a.Int("fact"), a.Opt("text")));
+                    var r = cmd.PostRequest(a.At(0, "concept id"), new RequestInput(a.Req("kind"), a.Int("fact"), a.Opt("text"), a.Opt("direction")));
                     a.EnsureAllUsed();
                     return Result(r);
                 }
@@ -361,6 +376,15 @@ namespace BLearn.Cli
                     };
                     return Emit(messages.Select(MessageView));
                 }
+                case ("message", "delete"):
+                {
+                    var id = a.At(0, "message id");
+                    a.EnsureAllUsed();
+                    if (!long.TryParse(id, out var messageId)) throw new UsageException("message delete takes a numeric message id.");
+                    return store.Queue.Cancel(messageId)
+                        ? Emit(new { cancelled = messageId })
+                        : Emit(new { accepted = false, violation = "not-found", message = "No waiting or in-progress message with that id." }, ExitCodes.NotFound);
+                }
 
                 // ----- events -----
                 case ("event", "list"): return await EventList(store, a);
@@ -528,17 +552,85 @@ namespace BLearn.Cli
         private static async Task<int> Serve(CliArgs a)
         {
             var store = a.Opt("store") ?? Environment.GetEnvironmentVariable("BLEARN_STORE");
-            var port = a.Int("port") ?? 5170;
+            var explicitPort = a.Int("port");
+            var port = explicitPort ?? DefaultPort;
             var open = !a.Flag("no-open");
             a.EnsureAllUsed();
-            await WebApp.RunAsync(new WebAppOptions(store, port, open, ExeName()));
+
+            // A second `blearn` should not crash on a busy port. If b-learn already runs there, use it;
+            // otherwise take the next free port, unless the port was asked for explicitly.
+            if (!PortFree(port))
+            {
+                var url = $"http://localhost:{port}";
+                if (await IsBLearn(url))
+                {
+                    if (store is not null) await OpenInRunning(url, store);
+                    Console.WriteLine($"b-learn is already running at {url}" + (store is null ? "" : $" (opened {store})"));
+                    if (open) WebApp.OpenBrowser(url);
+                    return ExitCodes.Ok;
+                }
+                if (explicitPort is not null) throw new UsageException($"Port {port} is in use by another program. Choose another with --port.");
+                port = Enumerable.Range(DefaultPort + 1, 30).FirstOrDefault(PortFree);
+                if (port == 0) throw new UsageException($"Ports {DefaultPort}-{DefaultPort + 30} are all in use. Choose one with --port.");
+            }
+            try { await WebApp.RunAsync(new WebAppOptions(store, port, open, ExeName())); }
+            catch (IOException ex) when (ex.InnerException is Microsoft.AspNetCore.Connections.AddressInUseException)
+            {
+                throw new UsageException($"Port {port} is in use by another program. Choose another with --port.");
+            }
             return ExitCodes.Ok;
+        }
+
+        private const int DefaultPort = 5170;
+
+        /// <summary>Free on both loopbacks: "localhost" may resolve to either, so a program on one of them still collides.</summary>
+        private static bool PortFree(int port) =>
+            CanBind(System.Net.IPAddress.Loopback, port) && CanBind(System.Net.IPAddress.IPv6Loopback, port);
+
+        private static bool CanBind(System.Net.IPAddress address, int port)
+        {
+            try
+            {
+                // Exclusive, so a program holding the wildcard address (0.0.0.0 or ::) on this port also counts as busy.
+                var listener = new System.Net.Sockets.TcpListener(address, port) { ExclusiveAddressUse = true };
+                listener.Start();
+                listener.Stop();
+                return true;
+            }
+            catch (System.Net.Sockets.SocketException ex) { return ex.SocketErrorCode == System.Net.Sockets.SocketError.AddressFamilyNotSupported; }
+        }
+
+        private static async Task<bool> IsBLearn(string url)
+        {
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+                using var doc = JsonDocument.Parse(await http.GetStringAsync($"{url}/api/session"));
+                return doc.RootElement.TryGetProperty("version", out _);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { return false; }
+        }
+
+        private static async Task OpenInRunning(string url, string store)
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            var body = new StringContent(JsonSerializer.Serialize(new { path = Path.GetFullPath(store) }), System.Text.Encoding.UTF8, "application/json");
+            var response = await http.PostAsync($"{url}/api/session", body);
+            if (!response.IsSuccessStatusCode) throw new UsageException($"b-learn at {url} could not open {store}: {await response.Content.ReadAsStringAsync()}");
         }
 
         // ---------- output ----------
 
-        private static string ExeName() => Environment.GetEnvironmentVariable("BLEARN_EXE")
-            ?? (Environment.ProcessPath is { } p && Path.GetFileNameWithoutExtension(p).Equals("blearn", StringComparison.OrdinalIgnoreCase) ? p.Replace('\\', '/') : "blearn");
+        /// <summary>
+        /// The command agents should run. This executable's path when it is blearn, except under npx, whose cache
+        /// path can be cleaned away: then "npx -y blearn".
+        /// </summary>
+        private static string ExeName()
+        {
+            if (Environment.GetEnvironmentVariable("BLEARN_EXE") is { Length: > 0 } configured) return configured;
+            if (Environment.ProcessPath is not { } p || !Path.GetFileNameWithoutExtension(p).Equals("blearn", StringComparison.OrdinalIgnoreCase)) return "blearn";
+            return p.Replace('\\', '/').Contains("/_npx/", StringComparison.OrdinalIgnoreCase) ? "npx -y blearn" : p.Replace('\\', '/');
+        }
 
         private static object EventView(StoredEvent e) =>
             new { e.Seq, e.Type, e.Stream, e.At, payload = JsonNode.Parse(e.PayloadJson) };
@@ -601,7 +693,8 @@ namespace BLearn.Cli
                                  patch <id> [--title T] [--gloss G] [--add-alias A]...
                   facts          put <concept> --file F | --json '[{"text": "...", "evidence": ["ev"]}]'   (replaces all facts)
                   teaching       put <concept> --summary[-file] ... --explanation[-file] ...
-                  request        post <concept> --kind expand|teach|recall
+                  visual         put <concept> <visual-id> --title "..." [--anchor "<passage>"] --svg-file v.svg | delete <concept> <visual-id>
+                  request        post <concept> --kind expand|deepen|visualize|teach|recall [--direction down|lateral|up] [--text "<passage>"]
                   recall-question put <concept> --file F   ([{"prompt": "...", "answer": "...", "facts": [0, 2]}]; replaces the quiz)
                   check          put <concept> --file F --session X
                                  ({"facts": [{"index": 0, "verdict": "supports|partial|unsupported", "note": "..."}],
@@ -628,7 +721,7 @@ namespace BLearn.Cli
                 Work and events
                   lease          post [queue...] [--wait] [--timeout SEC] [--lease SEC] [--session X]   (alias: queue receive)
                                  delete <receipt> [--without-outcome "why"] (done; alias: queue ack) | patch <receipt> --release [--error E] (alias: queue nack)
-                  message        list [--state ready|leased|done|dead]
+                  message        list [--state ready|leased|done|dead] | delete <id> (cancel waiting or in-progress work)
                   event          list [--after N] [--type T,...] [--limit N] [--wait [--timeout SEC]]
 
                 Learner

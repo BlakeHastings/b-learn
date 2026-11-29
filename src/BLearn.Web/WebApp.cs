@@ -38,6 +38,17 @@ public static class WebApp
         builder.WebHost.UseUrls($"http://localhost:{options.Port}");
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase);
         var app = builder.Build();
+        app.Use(async (ctx, next) =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/api")
+                && (ctx.Request.Headers.Origin == "null"
+                    || ctx.Request.Headers["Sec-Fetch-Site"] is var site && (site == "cross-site" || site == "same-site")))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+            await next();
+        });
         var markdown = new MarkdownPipelineBuilder().UsePipeTables().Build();
 
         app.MapGet("/", () => Results.Stream(Resource("BLearn.Web.index.html"), "text/html; charset=utf-8"));
@@ -79,6 +90,13 @@ public static class WebApp
             if (problems.Count > 0) return Results.Json(new { accepted = false, violation = "parse-failed", problems }, statusCode: 422);
             return CommandResultJson(session.Commands!.PostImport(notes));
         })));
+        // Archiving only hides a store from the pickers; deleting removes its file and needs the store's name typed.
+        app.MapPatch("/api/stores", (StoreArchiveRequest r) => Guard(() =>
+            RecentStores.SetArchived(r.Path, r.Archived) ? Results.Json(RecentStores.Load()) : Results.Json(new { error = "That store is not in the recent list." }, statusCode: 404)));
+        app.MapDelete("/api/stores", (string path, string? confirm) => Guard(() =>
+            session.Delete(path, confirm) is { } error
+                ? Results.Json(new { accepted = false, violation = "confirm-mismatch", message = error }, statusCode: 422)
+                : Results.NoContent()));
         app.MapPost("/api/exports", (FolderRequest r) => WithStore(session, s => Guard(() =>
             Results.Json(new { exported = MarkdownExporter.Export(s.Queries, r.Folder), folder = Path.GetFullPath(r.Folder) }))));
 
@@ -112,6 +130,8 @@ public static class WebApp
         app.MapPut("/api/concepts/{id}/facts", (string id, List<FactInput> r) => Command(session, c => c.PutFacts(id, r)));
         app.MapPut("/api/concepts/{id}/teaching", (string id, TeachingRequest r) => Command(session, c => c.PutTeaching(id, r.Summary, r.Explanation)));
         app.MapPost("/api/concepts/{id}/requests", (string id, RequestInput r) => Command(session, c => c.PostRequest(id, r)));
+        app.MapPut("/api/concepts/{id}/visuals/{visualId}", (string id, string visualId, VisualInput r) => Command(session, c => c.PutVisual(id, visualId, r)));
+        app.MapDelete("/api/concepts/{id}/visuals/{visualId}", (string id, string visualId) => Command(session, c => c.DeleteVisual(id, visualId)));
         app.MapPut("/api/concepts/{id}/recall-questions", (string id, List<RecallQuestionInput> r) => Command(session, c => c.PutRecallQuestions(id, r)));
         app.MapPut("/api/concepts/{id}/check", (string id, CheckRequest r) => Command(session, c => c.PutCheck(id, new CheckInput(r.Facts, r.Teaching), r.Session)));
 
@@ -173,6 +193,8 @@ public static class WebApp
             "ready" or "leased" or "done" => Results.Json(s.Queue.List(includeDone: true).Where(m => m.State == state)),
             _ => Results.Json(new { error = "state must be ready, leased, done or dead." }, statusCode: 400),
         }));
+        app.MapDelete("/api/messages/{id:long}", (long id) => WithStore(session, s =>
+            s.Queue.Cancel(id) ? Results.NoContent() : Results.Json(new { error = "No waiting or in-progress message with that id." }, statusCode: 404)));
         app.MapPost("/api/queues/{queue}/leases", (string queue, LeaseRequest? r) => WithStore(session, s =>
         {
             if (!Policies.Queues.All.Contains(queue)) return Results.NotFound();
@@ -204,7 +226,7 @@ public static class WebApp
             ctx.Response.Headers.CacheControl = "no-cache";
             var store = session.Current;
             var after = store?.Events.LatestSeq() ?? 0;
-            string? lastAgents = null;
+            string? lastAgents = null, lastQueue = null;
             var tick = 0;
             await ctx.Response.WriteAsync(": connected\n\n", ctx.RequestAborted);
             await ctx.Response.Body.FlushAsync(ctx.RequestAborted);
@@ -230,6 +252,14 @@ public static class WebApp
                         await ctx.Response.WriteAsync($"event: agents\ndata: {agents}\n\n", ctx.RequestAborted);
                         await ctx.Response.Body.FlushAsync(ctx.RequestAborted);
                     }
+                    // Finishing, releasing or cancelling work changes the queue without a domain event; tell the page.
+                    var queue = string.Join(",", store.Queue.List().Select(m => $"{m.Id}:{m.State}"));
+                    if (lastQueue is not null && queue != lastQueue)
+                    {
+                        await ctx.Response.WriteAsync("event: queue\ndata: {}\n\n", ctx.RequestAborted);
+                        await ctx.Response.Body.FlushAsync(ctx.RequestAborted);
+                    }
+                    lastQueue = queue;
                 }
                 var events = store.Events.Read(after, null, 200);
                 if (events.Count == 0) continue;
@@ -254,14 +284,15 @@ public static class WebApp
         return new
         {
             status.Connected,
-            agents = status.Agents.Where(a => a.State != AgentStates.Offline).Select(a => new { a.Session, a.State, a.Activity, a.Work }),
+            agents = status.Agents.Where(a => a.State != AgentStates.Offline)
+                .Select(a => new { a.Session, a.State, a.Activity, a.Work, a.Harness, a.Managed, a.LastSeen, a.Queues, a.Completed }),
         };
     }
 
     /// <summary>The blearn command agents should run: this executable when it is blearn itself.</summary>
     private static string AgentExe(string configured)
     {
-        if (Path.IsPathRooted(configured)) return configured;
+        if (Path.IsPathRooted(configured) || configured.Contains(' ')) return configured;   // a path, or a command such as "npx -y blearn"
         var self = Environment.ProcessPath;
         return self is not null && Path.GetFileNameWithoutExtension(self).Equals("blearn", StringComparison.OrdinalIgnoreCase) ? self : configured;
     }
@@ -329,7 +360,7 @@ public static class WebApp
     private static Stream Resource(string name) =>
         Assembly.GetExecutingAssembly().GetManifestResourceStream(name) ?? throw new InvalidOperationException($"Missing resource {name}.");
 
-    private static void OpenBrowser(string url)
+    public static void OpenBrowser(string url)
     {
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -346,6 +377,7 @@ public sealed record CreateStoreRequest(string Path, string Name, string RootTit
 public sealed record StorePatch(bool? Private);
 public sealed record SourceRequest(string Name, string System, string Scope, string? MinTrust);
 public sealed record FolderRequest(string Folder);
+public sealed record StoreArchiveRequest(string Path, bool Archived);
 public sealed record TeachingRequest(string Summary, string Explanation);
 public sealed record EdgeRequest(string From, string Type, string To, IReadOnlyList<string>? Evidence);
 public sealed record EvidenceIdsRequest(IReadOnlyList<string>? Evidence);
@@ -402,6 +434,31 @@ internal sealed class StoreSession(IStoreProvider provider, IClock clock, ISourc
     public void Close()
     {
         lock (_lock) Swap(null);
+    }
+
+    /// <summary>
+    /// Deletes a store file and its SQLite sidecars, closing it first when it is the open store. The caller must
+    /// type the store's name as <paramref name="confirm"/>, so a stray request cannot delete one. Null on success.
+    /// </summary>
+    public string? Delete(string path, string? confirm)
+    {
+        lock (_lock)
+        {
+            var full = Path.GetFullPath(path);
+            if (!full.EndsWith(".blearn", StringComparison.OrdinalIgnoreCase)) return "Only .blearn store files can be deleted.";
+            if (!File.Exists(full)) { RecentStores.Remove(full); return null; }
+            var isOpen = Current is not null && string.Equals(Path.GetFullPath(Current.Path), full, StringComparison.OrdinalIgnoreCase);
+            string name;
+            if (isOpen) name = Current!.Queries.GetInfo().Name;
+            else using (var store = provider.Open(full)) name = store.Queries.GetInfo().Name;
+            if (!string.Equals(confirm?.Trim(), name, StringComparison.Ordinal)) return $"Type the store's name exactly ({name}) to delete it.";
+            if (isOpen) Swap(null);
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var f in new[] { full, full + "-wal", full + "-shm", full + "-journal" })
+                if (File.Exists(f)) File.Delete(f);
+            RecentStores.Remove(full);
+            return null;
+        }
     }
 
     private void Swap(IStore? store)

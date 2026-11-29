@@ -29,6 +29,10 @@ public sealed record GlossChanged(string ConceptId, string Gloss) : DomainEvent 
 
 // Learner requests (the UI emits these; policies queue work for agents)
 public sealed record ExpansionRequested(string ConceptId) : DomainEvent { public override string Stream => $"concept:{ConceptId}"; }
+public sealed record VisualRequested(string ConceptId, string Text) : DomainEvent { public override string Stream => $"concept:{ConceptId}"; }
+public sealed record VisualPut(string ConceptId, string VisualId, string Title, string? Anchor, string Kind) : DomainEvent { public override string Stream => $"concept:{ConceptId}"; }
+public sealed record VisualDeleted(string ConceptId, string VisualId) : DomainEvent { public override string Stream => $"concept:{ConceptId}"; }
+public sealed record DeepeningRequested(string ConceptId, string? Direction) : DomainEvent { public override string Stream => $"concept:{ConceptId}"; }
 public sealed record TeachingRequested(string ConceptId, int? FactIndex) : DomainEvent { public override string Stream => $"concept:{ConceptId}"; }
 public sealed record RecallQuestionsReplaced(string ConceptId, int Count) : DomainEvent { public override string Stream => $"concept:{ConceptId}"; }
 

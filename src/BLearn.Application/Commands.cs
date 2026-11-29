@@ -20,8 +20,12 @@ public sealed record ConceptInput(string? Id, string Title, string Gloss, IReadO
 /// <summary>The fields a concept PATCH may change. Null or empty means unchanged.</summary>
 public sealed record ConceptPatch(string? Title = null, string? Gloss = null, IReadOnlyList<string>? AddAliases = null);
 
-/// <summary>A learner request on a concept. Kind is expand, teach or recall; questions are their own resource.</summary>
-public sealed record RequestInput(string Kind, int? FactIndex = null, string? Text = null);
+/// <summary>A learner request on a concept. Kind is expand, deepen, visualize (Text is the passage), teach or recall; questions are their own resource.</summary>
+/// <param name="Direction">For deepen: where to look further, down, lateral or up; null for all around.</param>
+/// <param name="Anchor">The passage the visual explains, quoted from the gloss or teaching; null for the whole concept.</param>
+public sealed record VisualInput(string? Title, string? Anchor, string? Svg);
+
+public sealed record RequestInput(string Kind, int? FactIndex = null, string? Text = null, string? Direction = null);
 
 /// <summary>
 /// New evidence. Give <see cref="SnapshotText"/> (with <see cref="Locator"/>) for content the caller retrieved
@@ -132,12 +136,21 @@ public sealed class BLearnCommands(IStore store, IClock clock, ISourceFetcher fe
             switch (request.Kind)
             {
                 case "expand": c.RequestExpansion(); break;
+                case "deepen": c.RequestDeepening(request.Direction); break;
+                case "visualize": c.RequestVisual(request.Text); break;
                 case "teach": c.RequestTeaching(request.FactIndex); break;
                 case "recall": c.RequestRecall(); break;
                 case "ask": throw new DomainViolation("kind-invalid", "Questions are their own resource: POST /questions (blearn question post).");
-                default: throw new DomainViolation("kind-invalid", "Kind must be expand, teach or recall.");
+                default: throw new DomainViolation("kind-invalid", "Kind must be expand, deepen, visualize, teach or recall.");
             }
         });
+
+    /// <summary>PUT /concepts/{id}/visuals/{visualId}: adds or replaces a visual explanation.</summary>
+    public CommandResult PutVisual(string id, string visualId, VisualInput input) =>
+        WithConcept(id, (c, _) => c.PutVisual(visualId, input.Title ?? "", input.Anchor, input.Svg ?? ""));
+
+    /// <summary>DELETE /concepts/{id}/visuals/{visualId}.</summary>
+    public CommandResult DeleteVisual(string id, string visualId) => WithConcept(id, (c, _) => c.DeleteVisual(visualId));
 
     /// <summary>PUT /concepts/{id}/recall-questions: replaces the quiz for a concept.</summary>
     public CommandResult PutRecallQuestions(string id, IReadOnlyList<RecallQuestionInput> questions) =>

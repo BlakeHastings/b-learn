@@ -20,8 +20,12 @@ public interface IAgentPresence
 }
 
 /// <summary>What one agent is doing: listening for work, working on a message, or offline.</summary>
+/// <param name="Harness">The tool the agent runs in, as its CLI detected it (for example "claude-code 2.1.331 (cli)"), or null.</param>
+/// <param name="Queues">The queues it last listened on; empty means all.</param>
+/// <param name="Completed">Messages it has finished.</param>
 public sealed record AgentView(
-    string Session, string? Harness, bool Managed, string State, DateTimeOffset LastSeen, string? Activity, AgentWork? Work);
+    string Session, string? Harness, bool Managed, string State, DateTimeOffset LastSeen, string? Activity, AgentWork? Work,
+    IReadOnlyList<string> Queues, int Completed);
 
 public sealed record AgentWork(long MessageId, string Queue, string? ConceptId, string? Text);
 
