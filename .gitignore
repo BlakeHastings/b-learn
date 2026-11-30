@@ -486,3 +486,5 @@ $RECYCLE.BIN/
 
 # Built Svelte UI (embedded into the binary at build time)
 src/BLearn.Web/ui/dist/
+src/BLearn.Web/ui/test-results/
+src/BLearn.Web/ui/playwright-report/

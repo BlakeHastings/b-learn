@@ -10,10 +10,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
-  <ItemGroup>
-    <EmbeddedResource Include="wwwroot\index.html" LogicalName="BLearn.Web.index.html" />
-  </ItemGroup>
-
   <!--
     The Svelte UI in ui/ is built with Vite and its dist/ is embedded, so the binary stays self-contained.
     Building from source needs Node 20.19+ on PATH. Pass -p:SkipUiBuild=true to embed an existing dist/ as is.
