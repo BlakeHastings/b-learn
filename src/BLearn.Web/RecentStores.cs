@@ -10,8 +10,12 @@ public static class RecentStores
 {
     private const int Max = 20;
 
+    // BLEARN_CONFIG_DIR moves it, so tests and throwaway sessions never touch the learner's own list.
     private static string FilePath => System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "b-learn", "recent.json");
+        Environment.GetEnvironmentVariable("BLEARN_CONFIG_DIR") is { Length: > 0 } dir
+            ? dir
+            : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "b-learn"),
+        "recent.json");
 
     public static IReadOnlyList<RecentStore> Load()
     {

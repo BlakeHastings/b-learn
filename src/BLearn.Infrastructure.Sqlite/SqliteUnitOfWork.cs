@@ -331,10 +331,17 @@ internal sealed class SettingsRepository(SqliteUnitOfWork uow) : IStoreSettingsR
             if (current != s.Version) throw new ConcurrencyConflict("Store settings changed since they were read. Reload and retry.");
             foreach (var (k, v) in new[] { ("name", s.Name), ("root", s.Root), ("private", s.Private ? "1" : "0"), ("settings_version", (s.Version + 1).ToString()) })
                 C.Exec("INSERT INTO meta(key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = excluded.value", ("@k", k), ("@v", v));
-            C.Exec("DELETE FROM sources");
+            // Upsert rather than delete and reinsert: evidence references its source, so deleting a cited source would
+            // break the foreign key (and fail every settings change once a store has evidence).
             foreach (var src in s.Sources)
-                C.Exec("INSERT INTO sources(name, system, scope, min_trust) VALUES (@n, @s, @sc, @m)",
+                C.Exec("""
+                    INSERT INTO sources(name, system, scope, min_trust) VALUES (@n, @s, @sc, @m)
+                    ON CONFLICT(name) DO UPDATE SET system = excluded.system, scope = excluded.scope, min_trust = excluded.min_trust
+                    """,
                     ("@n", src.Name), ("@s", src.System), ("@sc", src.Scope), ("@m", src.MinTrust.ToName()));
+            var keep = s.Sources.Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+            foreach (var name in C.Query("SELECT name FROM sources", r => r.GetString(0)).Where(n => !keep.Contains(n)))
+                C.Exec("DELETE FROM sources WHERE name = @n", ("@n", name));
             return 0;
         });
         uow.Track(s);

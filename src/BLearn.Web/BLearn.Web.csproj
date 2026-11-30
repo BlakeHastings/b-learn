@@ -10,11 +10,34 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
+  <!--
+    The Svelte UI in ui/ is built with Vite and its dist/ is embedded, so the binary stays self-contained.
+    Building from source needs Node 20.19+ on PATH. Pass -p:SkipUiBuild=true to embed an existing dist/ as is.
+  -->
+  <PropertyGroup>
+    <GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
+    <UiDir>$(MSBuildProjectDirectory)\ui\</UiDir>
+  </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="wwwroot\index.html" LogicalName="BLearn.Web.index.html" />
+    <UiSource Include="ui\src\**\*;ui\index.html;ui\package.json;ui\package-lock.json;ui\vite.config.ts;ui\tsconfig.json" />
   </ItemGroup>
+  <Target Name="NpmInstallUi" Condition="'$(SkipUiBuild)' != 'true' And !Exists('$(UiDir)node_modules\.package-lock.json')">
+    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(UiDir)" />
+  </Target>
+  <Target Name="BuildUi" DependsOnTargets="NpmInstallUi" Condition="'$(SkipUiBuild)' != 'true'"
+          Inputs="@(UiSource)" Outputs="$(UiDir)dist\index.html">
+    <Exec Command="npm run build" WorkingDirectory="$(UiDir)" />
+  </Target>
+  <!-- dist/ only exists after BuildUi, so it is added here rather than by a static glob. -->
+  <Target Name="EmbedUi" BeforeTargets="BeforeBuild" DependsOnTargets="BuildUi">
+    <Error Condition="!Exists('$(UiDir)dist\index.html')" Text="The UI is not built. Install Node 20.19+ and build again, or run 'npm ci; npm run build' in src/BLearn.Web/ui." />
+    <ItemGroup>
+      <EmbeddedResource Include="ui\dist\**\*" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="10.0.15" />
     <PackageReference Include="Markdig" Version="1.6.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
   </ItemGroup>

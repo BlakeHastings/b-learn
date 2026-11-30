@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 
 namespace BLearn.Web;
@@ -51,7 +52,12 @@ public static class WebApp
         });
         var markdown = new MarkdownPipelineBuilder().UsePipeTables().Build();
 
-        app.MapGet("/", () => Results.Stream(Resource("BLearn.Web.index.html"), "text/html; charset=utf-8"));
+        // The UI: a Svelte app built into ui/dist and embedded. It routes with the URL hash, so only / serves the page.
+        // Static files must run before routing: the middleware skips any request that already matched an endpoint.
+        var ui = new ManifestEmbeddedFileProvider(Assembly.GetExecutingAssembly(), "ui/dist");
+        app.UseStaticFiles(new StaticFileOptions { FileProvider = ui });
+        app.UseRouting();
+        app.MapGet("/", () => Results.Stream(ui.GetFileInfo("index.html").CreateReadStream(), "text/html; charset=utf-8"));
 
         // Routes mirror the CLI: resources with HTTP verbs. Commands answer 200 with their events, or 422 with the broken rule.
 
@@ -356,9 +362,6 @@ public static class WebApp
         var stub = target.Status == "stub" ? " stub" : "";
         return $"<a class=\"wl{stub}\" data-id=\"{link.Target}\" href=\"#/c/{link.Target}\">{label}</a>";
     }
-
-    private static Stream Resource(string name) =>
-        Assembly.GetExecutingAssembly().GetManifestResourceStream(name) ?? throw new InvalidOperationException($"Missing resource {name}.");
 
     public static void OpenBrowser(string url)
     {
