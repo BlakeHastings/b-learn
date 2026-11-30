@@ -173,6 +173,18 @@ public sealed class RepositoryTests : StoreFixture
     }
 
     [Fact]
+    public async Task SettingsChangeAfterEvidenceCitesASource()
+    {
+        // Saving settings once rewrote every source, which broke the foreign key from evidence to its source.
+        Ok(Commands.PostSource("docs", "file", "Local documents"));
+        Ok(await Commands.PostEvidenceAsync(new EvidenceInput("ev-1", "docs", "a quote", "session-a", "notes.txt", "Text with a quote in it.")));
+        Ok(Commands.PostSource("handbook", "file", "The team handbook"));
+        Ok(Commands.PatchStore(true));
+        Assert.Equal(["docs", "handbook", "web"], Store.Queries.GetInfo().Sources.Select(s => s.Name).Order());
+        Assert.True(Store.Queries.GetInfo().Private);
+    }
+
+    [Fact]
     public void RequestQueuesWorkThroughPolicyAndDeduplicates()
     {
         Ok(Commands.PostConcept(new ConceptInput("pointer", "Pointer", "G.", [])));
